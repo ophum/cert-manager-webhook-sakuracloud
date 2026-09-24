@@ -18,9 +18,9 @@ import (
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/cmd"
-	"github.com/sacloud/iaas-api-go"
-	"github.com/sacloud/iaas-api-go/types"
-	"github.com/sacloud/iaas-service-go/dns"
+	"github.com/sacloud/sacloud-sdk-go/api/iaas"
+	"github.com/sacloud/sacloud-sdk-go/api/iaas/types"
+	"github.com/sacloud/sacloud-sdk-go/common/saclient"
 )
 
 var GroupName = os.Getenv("GROUP_NAME")
@@ -81,7 +81,7 @@ type sakuraCloudDNSProviderConfig struct {
 	AccessTokenSecretRef cmmeta.SecretKeySelector `json:"accessTokenSecretRef"`
 }
 
-func (c *sakuraCloudDNSProviderSolver) newClient(cfg *sakuraCloudDNSProviderConfig, ch *v1alpha1.ChallengeRequest) (*dns.Service, error) {
+func (c *sakuraCloudDNSProviderSolver) newClient(cfg *sakuraCloudDNSProviderConfig, ch *v1alpha1.ChallengeRequest) (iaas.DNSAPI, error) {
 	accessToken, err := c.getSecretString(&cfg.AccessTokenRef, ch.ResourceNamespace)
 	if err != nil {
 		return nil, err
@@ -91,9 +91,12 @@ func (c *sakuraCloudDNSProviderSolver) newClient(cfg *sakuraCloudDNSProviderConf
 		return nil, err
 	}
 
-	return dns.New(
-		iaas.NewClient(accessToken, accessTokenSecret),
-	), nil
+	var sa saclient.Client
+	if err := sa.SetWith(saclient.WithBasicAuth(accessToken, accessTokenSecret)); err != nil {
+		return nil, err
+	}
+	client := iaas.NewClientFromSaclient(&sa)
+	return iaas.NewDNSOp(client), nil
 }
 
 // Name is used as the name for this DNS solver when referencing it on the ACME
@@ -123,9 +126,7 @@ func (c *sakuraCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) er
 		klog.Error("failed to newClient", "error", err)
 		return errors.New("failed to newClient")
 	}
-	zone, err := client.Read(&dns.ReadRequest{
-		ID: types.Int64ID(cfg.ZoneID),
-	})
+	zone, err := client.Read(context.TODO(), types.ID(types.Int64ID(cfg.ZoneID)))
 	if err != nil {
 		klog.Error("failed to read zone", "error", err)
 		return errors.New("failed to read zone")
@@ -155,10 +156,10 @@ func (c *sakuraCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) er
 			TTL:   60,
 		})
 	}
-	_, err = client.Update(&dns.UpdateRequest{
-		ID:           zone.ID,
-		Records:      records,
-		SettingsHash: zone.SettingsHash,
+	_, err = client.UpdateSettings(context.TODO(), zone.ID, &iaas.DNSUpdateSettingsRequest{
+		Records:            records,
+		MonitoringSuiteLog: zone.MonitoringSuiteLog,
+		SettingsHash:       zone.SettingsHash,
 	})
 	if err != nil {
 		klog.Error("failed to update zone", "error", err)
@@ -209,9 +210,7 @@ func (c *sakuraCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) er
 		klog.Error("failed to newClient", "error", err)
 		return errors.New("failed to newClient")
 	}
-	zone, err := client.Read(&dns.ReadRequest{
-		ID: types.Int64ID(cfg.ZoneID),
-	})
+	zone, err := client.Read(context.TODO(), types.Int64ID(cfg.ZoneID))
 	if err != nil {
 		if iaas.IsNotFoundError(err) {
 			klog.Warning("zone is not found", "zoneID", cfg.ZoneID)
@@ -239,10 +238,10 @@ func (c *sakuraCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) er
 	})
 	if isExists {
 		klog.Infof("cleanup for entry=%s, zone=%s", entry, zone.Name)
-		_, err = client.Update(&dns.UpdateRequest{
-			ID:           zone.ID,
-			Records:      records,
-			SettingsHash: zone.SettingsHash,
+		_, err = client.UpdateSettings(context.TODO(), zone.ID, &iaas.DNSUpdateSettingsRequest{
+			Records:            records,
+			MonitoringSuiteLog: zone.MonitoringSuiteLog,
+			SettingsHash:       zone.SettingsHash,
 		})
 		if err != nil {
 			klog.Error("failed to update zone", "error", err)
