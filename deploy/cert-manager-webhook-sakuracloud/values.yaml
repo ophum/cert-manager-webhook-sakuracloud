@@ -14,7 +14,8 @@ certManager:
 
 image:
   repository: ghcr.io/ophum/cert-manager-webhook-sakuracloud
-  tag: v0.4.8
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
   pullPolicy: IfNotPresent
 
 nameOverride: ""
