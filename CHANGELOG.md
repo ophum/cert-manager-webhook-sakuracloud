@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.5.0](https://github.com/ophum/cert-manager-webhook-sakuracloud/compare/v0.4.8...v0.5.0) - 2026-12-05
+- Update sacloud sdk go by @ophum in https://github.com/ophum/cert-manager-webhook-sakuracloud/pull/25
+- Bump chart version to v0.5.0 and update image tag handling by @ophum in https://github.com/ophum/cert-manager-webhook-sakuracloud/pull/27
+
 ## [v0.4.8](https://github.com/ophum/cert-manager-webhook-sakuracloud/compare/v0.4.7...v0.4.8) - 2026-03-20
 - get-entryでゾーンのチェック条件を修正する by @ophum in https://github.com/ophum/cert-manager-webhook-sakuracloud/pull/23
 
