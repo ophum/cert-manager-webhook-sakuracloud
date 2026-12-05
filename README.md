@@ -51,7 +51,7 @@ APIServiceの`AVAILABLE`が`True`になれば、Webhookが利用可能です。
 | `certManager.namespace` | `cert-manager` | cert-managerのNamespace |
 | `certManager.serviceAccountName` | `cert-manager` | Webhookの呼び出しを許可するcert-managerのServiceAccount名 |
 | `image.repository` | `ghcr.io/ophum/cert-manager-webhook-sakuracloud` | コンテナイメージのリポジトリ |
-| `image.tag` | `v0.4.8` | コンテナイメージのタグ |
+| `image.tag` | `""`(未設定時はチャートのappVersion) | コンテナイメージのタグ |
 | `resources` | `{}` | Podのリソース要求・上限 |
 
 変更する場合はインストールコマンドに`--set groupName=acme.example.com`などを追加するか、`-f`で設定ファイルを指定してください。`groupName`はDNSゾーン名とは別の設定です。
