@@ -2,6 +2,15 @@ apiVersion: v1
 entries:
   cert-manager-webhook-sakuracloud:
   - apiVersion: v1
+    appVersion: v0.5.0
+    created: "2026-12-05T21:07:40.749827619Z"
+    description: A Helm chart for Kubernetes
+    digest: c926e5795700baa25a153694ccae7b1f51daca14b75fc789cfd0e2b34abe3f66
+    name: cert-manager-webhook-sakuracloud
+    urls:
+    - https://github.com/ophum/cert-manager-webhook-sakuracloud/releases/download/cert-manager-webhook-sakuracloud-0.5.0/cert-manager-webhook-sakuracloud-0.5.0.tgz
+    version: 0.5.0
+  - apiVersion: v1
     appVersion: v0.4.8
     created: "2026-03-20T14:49:58.881802457Z"
     description: A Helm chart for Kubernetes
@@ -100,4 +109,4 @@ entries:
     urls:
     - https://github.com/ophum/cert-manager-webhook-sakuracloud/releases/download/cert-manager-webhook-sakuracloud-0.2.0/cert-manager-webhook-sakuracloud-0.2.0.tgz
     version: 0.2.0
-generated: "2026-03-20T14:49:58.881899302Z"
+generated: "2026-12-05T21:07:40.749855631Z"
