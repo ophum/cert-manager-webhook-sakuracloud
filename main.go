@@ -18,12 +18,14 @@ import (
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/cmd"
-	"github.com/sacloud/iaas-api-go"
-	"github.com/sacloud/iaas-api-go/types"
-	"github.com/sacloud/iaas-service-go/dns"
+	"github.com/sacloud/sacloud-sdk-go/api/iaas"
+	"github.com/sacloud/sacloud-sdk-go/api/iaas/types"
+	"github.com/sacloud/sacloud-sdk-go/common/saclient"
 )
 
 var GroupName = os.Getenv("GROUP_NAME")
+
+var ErrSecretKeyNotFound = errors.New("secret key not found")
 
 func main() {
 	if GroupName == "" {
@@ -76,24 +78,72 @@ type sakuraCloudDNSProviderConfig struct {
 
 	//Email           string `json:"email"`
 	//APIKeySecretRef v1alpha1.SecretKeySelector `json:"apiKeySecretRef"`
-	ZoneID               int64                    `json:"zoneID"`
-	AccessTokenRef       cmmeta.SecretKeySelector `json:"accessTokenRef"`
-	AccessTokenSecretRef cmmeta.SecretKeySelector `json:"accessTokenSecretRef"`
+	ZoneID int64 `json:"zoneID"`
+	// API Key
+	AccessTokenRef       *cmmeta.SecretKeySelector `json:"accessTokenRef"`
+	AccessTokenSecretRef *cmmeta.SecretKeySelector `json:"accessTokenSecretRef"`
+	// Service Principal
+	PrivateKeyRef             *cmmeta.SecretKeySelector `json:"privateKeyRef"`
+	ServicePrincipalIDRef     *cmmeta.SecretKeySelector `json:"servicePrincipalIDRef"`
+	ServicePrincipalKeyKIDRef *cmmeta.SecretKeySelector `json:"servicePrincipalKeyKIDRef"`
 }
 
-func (c *sakuraCloudDNSProviderSolver) newClient(cfg *sakuraCloudDNSProviderConfig, ch *v1alpha1.ChallengeRequest) (*dns.Service, error) {
-	accessToken, err := c.getSecretString(&cfg.AccessTokenRef, ch.ResourceNamespace)
-	if err != nil {
-		return nil, err
+func (c *sakuraCloudDNSProviderSolver) newClient(cfg *sakuraCloudDNSProviderConfig, ch *v1alpha1.ChallengeRequest) (iaas.DNSAPI, error) {
+	if cfg.ZoneID == 0 {
+		return nil, errors.New("zoneID must be specified in solver config")
 	}
-	accessTokenSecret, err := c.getSecretString(&cfg.AccessTokenSecretRef, ch.ResourceNamespace)
-	if err != nil {
-		return nil, err
+	var sa saclient.Client
+	if cfg.AccessTokenRef != nil && cfg.AccessTokenSecretRef != nil {
+		// APIキー
+		accessToken, err := c.getSecretString(cfg.AccessTokenRef, ch.ResourceNamespace)
+		if err != nil {
+			return nil, err
+		}
+		accessTokenSecret, err := c.getSecretString(cfg.AccessTokenSecretRef, ch.ResourceNamespace)
+		if err != nil {
+			return nil, err
+		}
+		if err := sa.SetWith(saclient.WithBasicAuth(accessToken, accessTokenSecret)); err != nil {
+			return nil, err
+		}
+	} else if cfg.PrivateKeyRef != nil && cfg.ServicePrincipalIDRef != nil && cfg.ServicePrincipalKeyKIDRef != nil {
+		// サービスプリンシパル
+		privateKey, err := c.getSecretString(cfg.PrivateKeyRef, ch.ResourceNamespace)
+		if err != nil {
+			return nil, err
+		}
+		servicePrincipalID, err := c.getSecretString(cfg.ServicePrincipalIDRef, ch.ResourceNamespace)
+		if err != nil {
+			return nil, err
+		}
+		servicePrincipalKeyKID, err := c.getSecretString(cfg.ServicePrincipalKeyKIDRef, ch.ResourceNamespace)
+		if err != nil {
+			return nil, err
+		}
+		if err := sa.SetEnviron([]string{
+			"SAKURA_PRIVATE_KEY=" + privateKey,
+			"SAKURA_SERVICE_PRINCIPAL_ID=" + servicePrincipalID,
+			"SAKURA_SERVICE_PRINCIPAL_KEY_KID=" + servicePrincipalKeyKID,
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		var refs []string
+		for _, ref := range []*cmmeta.SecretKeySelector{
+			cfg.AccessTokenRef,
+			cfg.AccessTokenSecretRef,
+			cfg.PrivateKeyRef,
+			cfg.ServicePrincipalIDRef,
+			cfg.ServicePrincipalKeyKIDRef,
+		} {
+			if ref != nil {
+				refs = append(refs, ref.Key)
+			}
+		}
+		return nil, fmt.Errorf("invalid credentials: expected accessTokenRef+accessTokenSecretRef or privateKeyRef+servicePrincipalIDRef+servicePrincipalKeyKIDRef, got: %v", refs)
 	}
-
-	return dns.New(
-		iaas.NewClient(accessToken, accessTokenSecret),
-	), nil
+	client := iaas.NewClientFromSaclient(&sa)
+	return iaas.NewDNSOp(client), nil
 }
 
 // Name is used as the name for this DNS solver when referencing it on the ACME
@@ -118,14 +168,14 @@ func (c *sakuraCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) er
 		return errors.New("failed to loadConfig")
 	}
 
+	klog.V(2).Infof("present cfg=%+v config=%s", cfg, ch.Config)
+
 	client, err := c.newClient(&cfg, ch)
 	if err != nil {
-		klog.Error("failed to newClient", "error", err)
+		klog.Errorf("failed to newClient error=%+v cfg=%+v", err, cfg)
 		return errors.New("failed to newClient")
 	}
-	zone, err := client.Read(&dns.ReadRequest{
-		ID: types.Int64ID(cfg.ZoneID),
-	})
+	zone, err := client.Read(context.TODO(), types.Int64ID(cfg.ZoneID))
 	if err != nil {
 		klog.Error("failed to read zone", "error", err)
 		return errors.New("failed to read zone")
@@ -155,10 +205,10 @@ func (c *sakuraCloudDNSProviderSolver) Present(ch *v1alpha1.ChallengeRequest) er
 			TTL:   60,
 		})
 	}
-	_, err = client.Update(&dns.UpdateRequest{
-		ID:           zone.ID,
-		Records:      records,
-		SettingsHash: zone.SettingsHash,
+	_, err = client.UpdateSettings(context.TODO(), zone.ID, &iaas.DNSUpdateSettingsRequest{
+		Records:            records,
+		MonitoringSuiteLog: zone.MonitoringSuiteLog,
+		SettingsHash:       zone.SettingsHash,
 	})
 	if err != nil {
 		klog.Error("failed to update zone", "error", err)
@@ -185,10 +235,10 @@ func (c *sakuraCloudDNSProviderSolver) getSecretString(ref *cmmeta.SecretKeySele
 		return "", err
 	}
 
-	if accessToken, ok := secret.Data[ref.Key]; ok {
-		return string(accessToken), nil
+	if value, ok := secret.Data[ref.Key]; ok {
+		return string(value), nil
 	}
-	return "", errors.New("accessToken not found")
+	return "", ErrSecretKeyNotFound
 }
 
 // CleanUp should delete the relevant TXT record from the DNS provider console.
@@ -204,14 +254,14 @@ func (c *sakuraCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) er
 		return errors.New("failed to loadConfig")
 	}
 
+	klog.V(2).Infof("cleanup cfg=%+v config=%s", cfg, ch.Config)
+
 	client, err := c.newClient(&cfg, ch)
 	if err != nil {
-		klog.Error("failed to newClient", "error", err)
+		klog.Errorf("failed to newClient error=%+v cfg=%+v", err, cfg)
 		return errors.New("failed to newClient")
 	}
-	zone, err := client.Read(&dns.ReadRequest{
-		ID: types.Int64ID(cfg.ZoneID),
-	})
+	zone, err := client.Read(context.TODO(), types.Int64ID(cfg.ZoneID))
 	if err != nil {
 		if iaas.IsNotFoundError(err) {
 			klog.Warning("zone is not found", "zoneID", cfg.ZoneID)
@@ -239,10 +289,10 @@ func (c *sakuraCloudDNSProviderSolver) CleanUp(ch *v1alpha1.ChallengeRequest) er
 	})
 	if isExists {
 		klog.Infof("cleanup for entry=%s, zone=%s", entry, zone.Name)
-		_, err = client.Update(&dns.UpdateRequest{
-			ID:           zone.ID,
-			Records:      records,
-			SettingsHash: zone.SettingsHash,
+		_, err = client.UpdateSettings(context.TODO(), zone.ID, &iaas.DNSUpdateSettingsRequest{
+			Records:            records,
+			MonitoringSuiteLog: zone.MonitoringSuiteLog,
+			SettingsHash:       zone.SettingsHash,
 		})
 		if err != nil {
 			klog.Error("failed to update zone", "error", err)
